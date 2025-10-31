@@ -18,6 +18,11 @@ from typing import Any, Dict, List
 import mcp.types as types
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.requests import Request
+from starlette.routing import Route
+
+import auth
+from config import settings
 
 
 @dataclass(frozen=True)
@@ -290,17 +295,189 @@ mcp._mcp_server.request_handlers[types.CallToolRequest] = _call_tool_request
 mcp._mcp_server.request_handlers[types.ReadResourceRequest] = _handle_read_resource
 
 
-app = mcp.streamable_http_app()
+# OAuth 2.0 discovery endpoints for MCP client compatibility
+@mcp.custom_route("/.well-known/oauth-authorization-server", methods=["GET"])
+async def oauth_authorization_server_metadata(request: Request):
+    """OAuth 2.0 Authorization Server Metadata (RFC 8414)."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "issuer": settings.base_url,
+        "authorization_endpoint": f"{settings.base_url}/auth/login",
+        "token_endpoint": f"{settings.base_url}/auth/token",
+        "registration_endpoint": f"{settings.base_url}/auth/register",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["mcp"],
+    })
 
+
+@mcp.custom_route("/.well-known/oauth-authorization-server/mcp", methods=["GET"])
+async def oauth_authorization_server_metadata_mcp(request: Request):
+    """OAuth 2.0 Authorization Server Metadata (RFC 8414) - MCP variant."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "issuer": settings.base_url,
+        "authorization_endpoint": f"{settings.base_url}/auth/login",
+        "token_endpoint": f"{settings.base_url}/auth/token",
+        "registration_endpoint": f"{settings.base_url}/auth/register",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["mcp"],
+    })
+
+
+@mcp.custom_route("/.well-known/openid-configuration", methods=["GET"])
+async def openid_configuration(request: Request):
+    """OpenID Connect Discovery metadata."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "issuer": settings.base_url,
+        "authorization_endpoint": f"{settings.base_url}/auth/login",
+        "token_endpoint": f"{settings.base_url}/auth/token",
+        "registration_endpoint": f"{settings.base_url}/auth/register",
+        "userinfo_endpoint": f"{settings.base_url}/auth/me",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["openid", "email", "profile", "mcp"],
+    })
+
+
+@mcp.custom_route("/.well-known/openid-configuration/mcp", methods=["GET"])
+async def openid_configuration_mcp(request: Request):
+    """OpenID Connect Discovery metadata - MCP variant."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "issuer": settings.base_url,
+        "authorization_endpoint": f"{settings.base_url}/auth/login",
+        "token_endpoint": f"{settings.base_url}/auth/token",
+        "registration_endpoint": f"{settings.base_url}/auth/register",
+        "userinfo_endpoint": f"{settings.base_url}/auth/me",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["openid", "email", "profile", "mcp"],
+    })
+
+
+@mcp.custom_route("/mcp/.well-known/openid-configuration", methods=["GET"])
+async def mcp_openid_configuration(request: Request):
+    """OpenID Connect Discovery metadata - /mcp prefix variant."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "issuer": settings.base_url,
+        "authorization_endpoint": f"{settings.base_url}/auth/login",
+        "token_endpoint": f"{settings.base_url}/auth/token",
+        "registration_endpoint": f"{settings.base_url}/auth/register",
+        "userinfo_endpoint": f"{settings.base_url}/auth/me",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
+        "scopes_supported": ["openid", "email", "profile", "mcp"],
+    })
+
+
+@mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
+async def oauth_protected_resource(request: Request):
+    """OAuth 2.0 Protected Resource metadata."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "resource": settings.base_url,
+        "authorization_servers": [settings.base_url],
+        "scopes_supported": ["mcp"],
+    })
+
+
+@mcp.custom_route("/.well-known/oauth-protected-resource/mcp", methods=["GET"])
+async def oauth_protected_resource_mcp(request: Request):
+    """OAuth 2.0 Protected Resource metadata - MCP variant."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({
+        "resource": settings.base_url,
+        "authorization_servers": [settings.base_url],
+        "scopes_supported": ["mcp"],
+    })
+
+
+# Authentication routes
+@mcp.custom_route("/auth/login", methods=["GET"])
+async def login_route(request: Request):
+    """OAuth login endpoint."""
+    return await auth.login(request)
+
+
+@mcp.custom_route("/auth/callback", methods=["GET"])
+async def callback_route(request: Request):
+    """OAuth callback endpoint."""
+    return await auth.callback(request)
+
+
+@mcp.custom_route("/auth/register", methods=["POST"])
+async def register_route(request: Request):
+    """Dynamic Client Registration endpoint."""
+    return await auth.register_client(request)
+
+
+@mcp.custom_route("/auth/token", methods=["POST"])
+async def token_route(request: Request):
+    """OAuth token endpoint."""
+    return await auth.token(request)
+
+
+@mcp.custom_route("/auth/logout", methods=["POST"])
+async def logout_route(request: Request):
+    """Logout endpoint."""
+    return await auth.logout(request)
+
+
+@mcp.custom_route("/auth/me", methods=["GET"])
+async def me_route(request: Request):
+    """Current user info endpoint."""
+    return await auth.me(request)
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request: Request):
+    """Health check endpoint."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({"status": "ok"})
+
+
+# Create the app (must be after all custom routes are registered)
+# Use SSE app for OpenAI compatibility (they use /sse endpoint)
+app = mcp.sse_app()
+
+# Add SessionMiddleware for OAuth state management
+try:
+    from starlette.middleware.sessions import SessionMiddleware
+    app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
+except Exception as e:
+    print(f"Warning: Could not add SessionMiddleware: {e}")
+
+# Note: We don't add AuthMiddleware to the SSE app because:
+# 1. SSE endpoints (/sse, /messages/) need to handle auth via Bearer tokens in headers
+# 2. Auth middleware interferes with streaming responses
+# 3. The MCP SSE transport checks Authorization headers itself
+# OAuth endpoints (/auth/*) and discovery endpoints are still public as needed
+
+# Configure CORS
 try:
     from starlette.middleware.cors import CORSMiddleware
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=["*"],  # Update this to specific origins in production
         allow_methods=["*"],
         allow_headers=["*"],
-        allow_credentials=False,
+        allow_credentials=True,  # Required for cookies
     )
 except Exception:
     pass
